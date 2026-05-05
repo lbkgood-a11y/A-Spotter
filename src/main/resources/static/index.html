@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>股票分析助手</title>
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+    <!-- ===== Header ===== -->
+    <header class="header">
+        <h1>📊 股票分析助手</h1>
+        <div class="search-bar">
+            <div class="search-wrapper">
+                <input type="text" id="searchInput" placeholder="股票名称或代码，如 茅台、600519" value="sh600519" autocomplete="off">
+                <div id="suggestions" class="suggestions-dropdown"></div>
+            </div>
+            <button id="searchBtn">查询</button>
+        </div>
+        <div class="quick-codes" id="quickCodes"></div>
+        <span id="headerTime" class="header-time">--:--:--</span>
+    </header>
+
+    <!-- ===== Split Layout ===== -->
+    <div class="app-layout">
+
+        <!-- Left Sidebar -->
+        <aside class="sidebar" id="sidebar">
+            <!-- Signal Filter -->
+            <div class="sidebar-header">
+                <span class="sidebar-title">📋 信号池</span>
+                <div class="sidebar-header-actions">
+                    <span class="section-tip">?<span class="tip-popup"><span class="tip-title">📋 信号池说明</span><span class="tip-body"><b>功能：</b>系统综合筛选的A股标的池，涵盖趋势型、短线机会、隔日交易等维度<br><b>评分：</b>≥80分强势，60-79分买入级，40-59分关注级<br><b>标签：</b>趋=趋势型 短=短线  T=隔日交易  荐=今日推荐<br><b>操作：</b>点击顶部标签切换筛选分类，点击股票查看详情分析</span></span></span>
+                    <button id="refreshPoolBtn" class="sidebar-refresh" title="刷新">⟳</button>
+                </div>
+            </div>
+            <!-- Daily Recommendation + Day Trade: Tabbed -->
+            <div class="sidebar-rec-tabs" id="sidebarRecTabs">
+                <div class="sidebar-rec-tabbar">
+                    <button class="rec-tab active" data-tab="daily">今日荐股</button>
+                    <button class="rec-tab" data-tab="daytrade">隔日交易</button>
+                    <span class="sidebar-daily-loading" id="recTabLoading"></span>
+                    <span class="section-tip" style="margin-left:auto;">?<span class="tip-popup"><span class="tip-title">📋 股票推荐说明</span><span class="tip-body"><b>今日荐股：</b>综合基本面+技术面+资金面的每日推荐，适合中短线持有（数日至数周）<br><b>隔日交易：</b>适合T+1超短线交易，今日买入明日卖出，侧重短期动量与量能<br><b>评分因素：</b>趋势强度、动量指标、成交量配合、技术形态等综合评分<br><b>使用：</b>点击上方标签切换，点击推荐卡片查看对应股票详情</span></span></span>
+                </div>
+                <div id="recTabContent"></div>
+            </div>
+            <div class="sidebar-search">
+                <input type="text" id="poolSearch" placeholder="筛选股票..." autocomplete="off">
+                <div class="pool-filters">
+                    <button class="pool-filter active" data-filter="all">全部</button>
+                    <button class="pool-filter" data-filter="strong">🔥强烈</button>
+                    <button class="pool-filter" data-filter="buy">✅买入</button>
+                    <button class="pool-filter" data-filter="watch">👀关注</button>
+                </div>
+            </div>
+            <div class="pool-list" id="poolList">
+                <div class="pool-loading">加载信号池...</div>
+            </div>
+            <!-- Watchlist in sidebar -->
+            <div class="sidebar-section">
+                <div class="sidebar-section-title">⭐ 自选</div>
+                <div id="sidebarWatchlist" class="sidebar-watchlist"></div>
+            </div>
+        </aside>
+
+        <!-- Right Main -->
+        <main class="main-area" id="mainArea">
+
+            <!-- Loading / Error for right area -->
+            <div id="loading" class="loading hidden">
+                <div class="spinner"></div>
+                <div>正在获取数据...</div>
+            </div>
+            <div id="error" class="hidden">
+                <div class="error-message">
+                    <div class="error-text"></div>
+                    <button class="retry-btn">重试</button>
+                </div>
+            </div>
+
+            <!-- Main Content -->
+            <div id="content" class="hidden">
+
+                <!-- Quote Header -->
+                <div class="quote-header" id="quoteHeader">
+                    <div class="stock-title">
+                        <h2 id="stockName">--</h2>
+                        <span class="stock-code" id="stockCode">--</span>
+                        <span class="market-badge" id="marketBadge">SH</span>
+                    </div>
+                    <div class="price-section">
+                        <span id="currentPrice" class="current-price">--</span>
+                        <span id="change" class="change">--</span>
+                        <span id="changePercent" class="change-percent">--</span>
+                        <span id="dailyRating" class="daily-rating"></span>
+                    </div>
+                    <div class="meta-info">
+                        <span><span class="label">昨收</span> <span id="yesterdayClose">--</span></span>
+                        <span><span class="label">今开</span> <span id="openPrice">--</span></span>
+                        <span><span class="label">最高</span> <span id="highPrice">--</span></span>
+                        <span><span class="label">最低</span> <span id="lowPrice">--</span></span>
+                        <span><span class="label">成交量</span> <span id="volumeInfo">--</span></span>
+                        <span><span class="label">成交额</span> <span id="amountInfo">--</span></span>
+                        <span><span class="label">更新时间</span> <span id="timeInfo">--</span></span>
+                        <span class="freshness">
+                            <span class="freshness-dot" id="freshnessDot"></span>
+                            <span id="freshnessText">实时</span>
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Stock Stats Bar (compact) -->
+                <div class="stats-bar" id="statsBar"></div>
+
+                <!-- Chart Area (large) -->
+                <div class="chart-area">
+                    <div class="chart-toolbar">
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <span class="chart-label">📈 K线走势</span>
+                            <span class="section-tip">?<span class="tip-popup"><span class="tip-title">📈 K线走势说明</span><span class="tip-body"><b>功能：</b>展示股票历史K线走势及均线系统<br><b>均线：</b>MA5（黄）、MA10（蓝）、MA20（红）<br><b>解读：</b>均线多头排列（短>长）=上升趋势，空头排列（长>短）=下降趋势<br><b>操作：</b>点击60日/120日按钮切换时间周期<br><b>中期趋势：</b>价格在MA60之上偏多，之下偏空</span></span></span>
+                        </div>
+                        <div class="chart-tabs">
+                            <button class="chart-tab active" data-days="60">60日</button>
+                            <button class="chart-tab" data-days="120">120日</button>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="priceChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Bottom Panel: Financial Info + Buy/Sell Advice -->
+                <div class="bottom-panel">
+                    <!-- Financial Info (left) -->
+                    <div class="info-panel" id="infoPanel">
+                        <div class="panel-header">📋 财务与基本面<span class="section-tip" style="margin-left:auto;">?<span class="tip-popup"><span class="tip-title">📋 财务与基本面说明</span><span class="tip-body"><b>功能：</b>展示股票核心估值指标与技术指标快照<br><b>估值：</b>PE（市盈率）判断估值高低，PB（市净率）参考资产价值<br><b>交易：</b>换手率反映交投活跃度，量比衡量成交量相对水平<br><b>技术：</b>均线排列、RSI、MACD、CCI、OBV等关键指标快照<br><b>趋势：</b>价格是否站上MA60判断中期趋势方向</span></span></span></div>
+                        <div class="info-grid" id="infoGrid"></div>
+                        <!-- Signal Summary -->
+                        <div class="panel-header" style="margin-top:12px">💡 信号摘要<span class="section-tip" style="margin-left:auto;">?<span class="tip-popup"><span class="tip-title">💡 信号摘要说明</span><span class="tip-body"><b>功能：</b>汇总技术分析系统生成的多空信号<br><b>图例：</b>▲（绿色）=买入信号  ▼（红色）=卖出信号  ◆（灰色）=中性信号<br><b>解读：</b>买入与卖出信号数量对比反映当前多空力量格局<br><b>强度：</b>信号强度1-5星，4星以上为强信号，确定性更高<br><b>操作：</b>买入信号占优时可关注做多机会，反之保持谨慎</span></span></span></div>
+                        <div class="signals-compact" id="signalsCompact"></div>
+                    </div>
+
+                    <!-- Buy/Sell Advice (right) -->
+                    <div class="advice-panel" id="advicePanel">
+                        <div class="panel-header">🎯 买卖建议<span class="section-tip" style="margin-left:auto;">?<span class="tip-popup"><span class="tip-title">🎯 买卖建议说明</span><span class="tip-body"><b>功能：</b>综合决策看板，整合多维度分析结果给出操作建议<br><b>信心分：</b>0-100分，>70积极  50-69偏多  30-49谨慎  &lt;30观望<br><b>信号标签：</b>绿色=看多 红色=看空 灰色=中性，快速了解技术形态<br><b>指标证据：</b>趋势/动能/量能/空间四维评分（每个维度0-100）<br><b>交易指令：</b>具体进场区间、仓位策略（激进/稳健）、止损止盈价位<br><b>关键位：</b>🟢支撑位（下方买入参考）🔴阻力位（上方卖出参考）<br><b>历史回测：</b>基于复盘日志的交易统计，数据越多参考价值越高</span></span></span></div>
+                        <div id="adviceContent" class="advice-content">
+                            <div class="advice-placeholder">加载中...</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div><!-- /content -->
+
+        </main>
+
+    </div><!-- /app-layout -->
+
+    <!-- ===== 复盘日志 Widget (bottom bar) ===== -->
+    <div class="review-bar" id="reviewBar">
+        <div class="review-bar-inner">
+            <button id="reviewLogBtn" class="review-log-btn">📝 复盘日志</button>
+            <div class="review-log-toggle" id="reviewLogPanel">
+                <div class="review-log-header">
+                    <span>复盘日志</span>
+                    <button id="reviewLogClose" class="review-log-close">✕</button>
+                </div>
+                <div class="review-log-body" id="reviewLogBody">
+                    <div class="review-log-empty">暂无记录</div>
+                </div>
+                <div class="review-log-footer">
+                    <button id="reviewAddBtn" class="review-add-btn">+ 记入当前</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <button id="scrollTopBtn" title="回到顶部">↑</button>
+    <script src="/js/app.js"></script>
+</body>
+</html>
