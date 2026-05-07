@@ -28,6 +28,21 @@
 
         <!-- Left Sidebar -->
         <aside class="sidebar" id="sidebar">
+            <!-- Market Overview -->
+            <div class="market-overview" id="marketOverview">
+                <div class="market-header">
+                    <span>📊 大盘概览</span>
+                    <button class="market-refresh" id="refreshMarketBtn">⟳</button>
+                </div>
+                <div class="market-indices" id="marketIndices"></div>
+                <div class="market-temp" id="marketTemp"></div>
+                <div class="market-ad" id="marketAd"></div>
+                <div class="market-sub-tabbar" id="marketSubTabbar">
+                    <button class="mstab active" data-mstab="sectors">板块热点</button>
+                    <button class="mstab" data-mstab="hot">热门个股</button>
+                </div>
+                <div class="market-sub-body" id="marketSubBody"></div>
+            </div>
             <!-- Signal Filter -->
             <div class="sidebar-header">
                 <span class="sidebar-title">📋 信号池</span>

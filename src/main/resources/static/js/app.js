@@ -86,6 +86,20 @@ function init() {
     loadStock(currentCode);
     loadRecTab();
     loadReviewLog();
+
+    // Market overview
+    loadMarketOverview();
+    $('refreshMarketBtn').addEventListener('click', loadMarketOverview);
+    setInterval(loadMarketOverview, 60000);
+
+    // Market sub-tab switching
+    document.querySelectorAll('.mstab').forEach(function(tab) {
+        tab.addEventListener('click', function() {
+            document.querySelectorAll('.mstab').forEach(function(t) { t.classList.remove('active'); });
+            this.classList.add('active');
+            renderMarketSubTab();
+        });
+    });
 }
 
 // ========== Search ==========
@@ -470,6 +484,58 @@ function renderRecDayTrade(content) {
             '</div>';
     });
     content.innerHTML = html;
+}
+
+// ========== Market Overview ==========
+let _marketSectors = null;
+let _marketHotStocks = null;
+
+async function loadMarketOverview() {
+    try {
+        const data = await fetchJSON('/market/overview');
+        if (!data) return;
+        renderMarketIndices(data.indices);
+        renderMarketTemperature(data.market_temperature, data.temperature_label, data.advance_count, data.decline_count, data.advance_decline_ratio);
+        _marketSectors = data.sector_hotspots;
+        _marketHotStocks = data.hot_stocks;
+        renderMarketSubTab();
+    } catch(e) { /* silent */ }
+}
+
+function renderMarketIndices(indices) {
+    const el = $('marketIndices');
+    if (!indices || !indices.length) { el.innerHTML = ''; return; }
+    el.innerHTML = indices.map(function(idx) {
+        const sign = idx.change_percent >= 0 ? '+' : '';
+        const cls = idx.change_percent >= 0 ? 'price-up' : 'price-down';
+        return '<div class="mi-item"><span class="mi-name">' + idx.name + '</span><span class="mi-price">' + idx.current_price.toFixed(2) + '</span><span class="mi-change ' + cls + '">' + sign + idx.change_percent.toFixed(2) + '%</span></div>';
+    }).join('');
+}
+
+function renderMarketTemperature(temp, label, adv, dec, ratio) {
+    $('marketTemp').innerHTML = '<div class="mt-bar"><div class="mt-fill" style="width:' + temp + '%"></div></div>' +
+        '<div class="mt-info"><span class="mt-temp">' + temp + '°C ' + label + '</span><span class="section-tip" style="margin-left:0;">?<span class="tip-popup"><span class="tip-title">🌡️ 大盘温度说明</span><span class="tip-body"><b>功能：</b>综合评估市场整体热度<br><b>算法：</b>涨跌比(40%) + 指数涨幅(30%) + 强势股占比(30%)<br><b>冰点(0-20)：</b>市场极度低迷，普跌行情<br><b>低温(20-40)：</b>偏弱，多数个股下跌<br><b>常温(40-60)：</b>均衡，涨跌互现<br><b>温热(60-80)：</b>偏强，赚钱效应较好<br><b>高温(80-90)：</b>市场过热，注意回调风险<br><b>沸点(90-100)：</b>极端亢奋，警惕见顶</span></span></span><span class="mt-ad">↑' + adv + ' ↓' + dec + '</span></div>';
+}
+
+function renderMarketSubTab() {
+    const activeTab = document.querySelector('.mstab.active');
+    const tab = activeTab ? activeTab.dataset.mstab : 'sectors';
+    const el = $('marketSubBody');
+    if (tab === 'sectors') {
+        if (!_marketSectors || !_marketSectors.length) { el.innerHTML = '<div class="market-empty">暂无数据</div>'; return; }
+        el.innerHTML = _marketSectors.slice(0, 5).map(function(s) {
+            const cls = s.avg_change_percent >= 0 ? 'price-up' : 'price-down';
+            const sign = s.avg_change_percent >= 0 ? '+' : '';
+            return '<div class="ms-item"><span class="ms-name">' + s.sector_name + '</span><span class="ms-change ' + cls + '">' + sign + s.avg_change_percent.toFixed(2) + '%</span><span class="ms-count">涨' + s.advance_count + '/' + s.total_count + '</span></div>';
+        }).join('');
+    } else {
+        if (!_marketHotStocks || !_marketHotStocks.length) { el.innerHTML = '<div class="market-empty">暂无数据</div>'; return; }
+        el.innerHTML = _marketHotStocks.slice(0, 5).map(function(s) {
+            const sign = s.change_percent >= 0 ? '+' : '';
+            const cls = s.change_percent >= 0 ? 'price-up' : 'price-down';
+            return '<div class="mh-item"><span class="mh-name">' + s.name + '</span><span class="mh-change ' + cls + '">' + sign + s.change_percent.toFixed(2) + '%</span><span class="mh-sector">' + s.sector + '</span></div>';
+        }).join('');
+    }
 }
 
 // ========== Render: Quote Header ==========

@@ -42,7 +42,7 @@ public class DailyRecommendationService {
         }
 
         try {
-            List<DailyRecommendation> result = computeTop(SCORE_CANDIDATES, 3);
+            List<DailyRecommendation> result = computeTop(StockPool.CANDIDATES, 3);
             if (!result.isEmpty()) {
                 cached = result;
                 cacheTime = System.currentTimeMillis();
@@ -57,7 +57,7 @@ public class DailyRecommendationService {
         }
     }
 
-    private List<DailyRecommendation> computeTop(List<StockInfo> candidates, int n) {
+    private List<DailyRecommendation> computeTop(List<StockPool.StockInfo> candidates, int n) {
         List<CompletableFuture<ScoredStock>> futures = candidates.stream()
                 .map(c -> CompletableFuture.supplyAsync(() -> scoreStock(c), executor))
                 .collect(Collectors.toList());
@@ -80,7 +80,7 @@ public class DailyRecommendationService {
                 .collect(Collectors.toList());
     }
 
-    private ScoredStock scoreStock(StockInfo info) {
+    private ScoredStock scoreStock(StockPool.StockInfo info) {
         try {
             String fullCode = resolveCode(info.code);
 
@@ -122,33 +122,32 @@ public class DailyRecommendationService {
                                           TechnicalIndicators ti, List<KLinePoint> history) {
         int score = 0;
 
-        // === Trend (35pts) ===
+        // === Trend (30pts - lowered from 35) ===
         String arr = ti.getMaArrangement();
-        if ("多头排列".equals(arr)) score += 20;
+        if ("多头排列".equals(arr)) score += 18;
         else if ("均线粘合".equals(arr)) score += 8;
 
         if (ti.getMa20() != null && price > ti.getMa20()) score += 5;
         if (ti.getMa60() != null && price > ti.getMa60()) score += 5;
-        if (ti.getMa5() != null && ti.getMa10() != null && ti.getMa5() > ti.getMa10()) score += 5;
+        if (ti.getMa5() != null && ti.getMa10() != null && ti.getMa5() > ti.getMa10()) score += 3;
 
-        // === Momentum (30pts) ===
+        // === Momentum (22pts - reduced from ~30 to avoid duplicate EMA/MACD scoring) ===
         if (ti.getMacd() != null) {
             if (ti.getMacd().getDif() > ti.getMacd().getDea()) score += 8;
             if (ti.getMacd().getHistogram() > 0) score += 4;
-            // MACD histogram expanding
             if (history.size() >= 27 && ti.getMacd().getHistogram() > 0) {
                 score += 3;
             }
         }
         if (ti.getEma12() != null && ti.getEma26() != null) {
-            if (ti.getEma12() > ti.getEma26()) score += 8;
-            if (ti.isEmaGoldenCross()) score += 7;
+            if (ti.getEma12() > ti.getEma26()) score += 4; // was 8 - reduced to avoid duplication with MACD
+            if (ti.isEmaGoldenCross()) score += 4; // was 7 - reduced
         }
 
-        // === Signal (20pts) ===
+        // === Signal (16pts) ===
         if (ti.getRsi6() != null) {
             if (ti.getRsi6() >= 30 && ti.getRsi6() < 60) score += 5;
-            else if (ti.getRsi6() >= 60 && ti.getRsi6() < 75) score += 3;
+            else if (ti.getRsi6() >= 60 && ti.getRsi6() < 70) score += 3; // tightened upper bound
         }
         if (ti.getKdj() != null) {
             double k = ti.getKdj().getK();
@@ -177,33 +176,55 @@ public class DailyRecommendationService {
         if ("up".equals(ti.getSuperTrend())) score += 6;
         if (ti.getWr10() != null && ti.getWr10() > 50 && ti.getWr10() <= 90) score += 4;
 
-        return score;
+        // === Risk Adjustments (penalties) ===
+
+        // 1. Overbought penalties
+        if (ti.getRsi6() != null) {
+            if (ti.getRsi6() >= 75) score -= 10;
+            else if (ti.getRsi6() >= 70) score -= 6;
+        }
+        if (ti.getKdj() != null && ti.getKdj().getJ() > 100) score -= 8;
+        if (ti.getCci20() != null && ti.getCci20() > 100) score -= 5;
+        if (ti.getWr10() != null && ti.getWr10() < 20) score -= 4;
+
+        // 2. RSI bearish divergence: price higher high but RSI lower high → weakening momentum
+        if (ti.isRsiBearishDivergence()) score -= 10;
+
+        // 3. Recent run-up penalty: stock has run too far too fast
+        if (ti.getRecentRunUp20() != null) {
+            double runUp = ti.getRecentRunUp20();
+            if (runUp > 30) score -= 12;
+            else if (runUp > 20) score -= 7;
+            else if (runUp > 15) score -= 4;
+        }
+
+        return Math.max(score, 0); // floor at 0 for safety
     }
 
     private Map<String, Integer> computeBreakdown(double price, RealTimeQuote quote,
                                                   TechnicalIndicators ti) {
         Map<String, Integer> bd = new LinkedHashMap<>();
-        int trend = 0, momentum = 0, signal = 0, volume = 0, other = 0;
+        int trend = 0, momentum = 0, signal = 0, volume = 0, other = 0, riskPenalty = 0;
 
         String arr = ti.getMaArrangement();
-        if ("多头排列".equals(arr)) trend += 20;
+        if ("多头排列".equals(arr)) trend += 18;
         else if ("均线粘合".equals(arr)) trend += 8;
         if (ti.getMa20() != null && price > ti.getMa20()) trend += 5;
         if (ti.getMa60() != null && price > ti.getMa60()) trend += 5;
-        if (ti.getMa5() != null && ti.getMa10() != null && ti.getMa5() > ti.getMa10()) trend += 5;
+        if (ti.getMa5() != null && ti.getMa10() != null && ti.getMa5() > ti.getMa10()) trend += 3;
 
         if (ti.getMacd() != null) {
             if (ti.getMacd().getDif() > ti.getMacd().getDea()) momentum += 8;
             if (ti.getMacd().getHistogram() > 0) momentum += 7;
         }
         if (ti.getEma12() != null && ti.getEma26() != null) {
-            if (ti.getEma12() > ti.getEma26()) momentum += 8;
-            if (ti.isEmaGoldenCross()) momentum += 7;
+            if (ti.getEma12() > ti.getEma26()) momentum += 4;
+            if (ti.isEmaGoldenCross()) momentum += 4;
         }
 
         if (ti.getRsi6() != null) {
             if (ti.getRsi6() >= 30 && ti.getRsi6() < 60) signal += 5;
-            else if (ti.getRsi6() >= 60 && ti.getRsi6() < 75) signal += 3;
+            else if (ti.getRsi6() >= 60 && ti.getRsi6() < 70) signal += 3;
         }
         if (ti.getKdj() != null) {
             if (ti.getKdj().getK() > ti.getKdj().getD()) signal += 4;
@@ -219,11 +240,30 @@ public class DailyRecommendationService {
         if ("up".equals(ti.getSuperTrend())) other += 6;
         if (ti.getWr10() != null && ti.getWr10() > 50 && ti.getWr10() <= 90) other += 4;
 
+        // Risk penalties
+        int totalPenalty = 0;
+        if (ti.getRsi6() != null) {
+            if (ti.getRsi6() >= 75) totalPenalty += 10;
+            else if (ti.getRsi6() >= 70) totalPenalty += 6;
+        }
+        if (ti.getKdj() != null && ti.getKdj().getJ() > 100) totalPenalty += 8;
+        if (ti.getCci20() != null && ti.getCci20() > 100) totalPenalty += 5;
+        if (ti.getWr10() != null && ti.getWr10() < 20) totalPenalty += 4;
+        if (ti.isRsiBearishDivergence()) totalPenalty += 10;
+        if (ti.getRecentRunUp20() != null) {
+            double runUp = ti.getRecentRunUp20();
+            if (runUp > 30) totalPenalty += 12;
+            else if (runUp > 20) totalPenalty += 7;
+            else if (runUp > 15) totalPenalty += 4;
+        }
+        riskPenalty = totalPenalty;
+
         bd.put("趋势", trend);
         bd.put("动量", momentum);
         bd.put("信号", signal);
         bd.put("量能", volume);
         bd.put("其他", other);
+        bd.put("风控", -riskPenalty);
         return bd;
     }
 
@@ -525,49 +565,4 @@ public class DailyRecommendationService {
         }
     }
 
-    private static class StockInfo {
-        final String code;
-        final String name;
-        StockInfo(String code, String name) { this.code = code; this.name = name; }
-    }
-
-    // Same candidate pool as StockRankingService
-    private static final List<StockInfo> SCORE_CANDIDATES = List.of(
-        new StockInfo("600519", "贵州茅台"), new StockInfo("000858", "五粮液"),
-        new StockInfo("000568", "泸州老窖"), new StockInfo("600809", "山西汾酒"),
-        new StockInfo("600036", "招商银行"), new StockInfo("601318", "中国平安"),
-        new StockInfo("600030", "中信证券"), new StockInfo("601166", "兴业银行"),
-        new StockInfo("600919", "江苏银行"), new StockInfo("601398", "工商银行"),
-        new StockInfo("601899", "紫金矿业"),
-        new StockInfo("300750", "宁德时代"), new StockInfo("002594", "比亚迪"),
-        new StockInfo("002709", "天赐材料"), new StockInfo("300274", "阳光电源"),
-        new StockInfo("601012", "隆基绿能"), new StockInfo("600438", "通威股份"),
-        new StockInfo("300763", "锦浪科技"),
-        new StockInfo("300308", "中际旭创"), new StockInfo("002371", "北方华创"),
-        new StockInfo("300782", "卓胜微"), new StockInfo("688981", "中芯国际"),
-        new StockInfo("002415", "海康威视"), new StockInfo("300124", "汇川技术"),
-        new StockInfo("002230", "科大讯飞"), new StockInfo("000977", "浪潮信息"),
-        new StockInfo("600276", "恒瑞医药"), new StockInfo("300760", "迈瑞医疗"),
-        new StockInfo("000661", "长春高新"), new StockInfo("603259", "药明康德"),
-        new StockInfo("300122", "智飞生物"),
-        new StockInfo("600887", "伊利股份"), new StockInfo("002714", "牧原股份"),
-        new StockInfo("000333", "美的集团"), new StockInfo("000651", "格力电器"),
-        new StockInfo("002352", "顺丰控股"), new StockInfo("601888", "中国中免"),
-        new StockInfo("603288", "海天味业"),
-        new StockInfo("601138", "工业富联"), new StockInfo("002384", "东山精密"),
-        new StockInfo("300476", "胜宏科技"), new StockInfo("002475", "立讯精密"),
-        new StockInfo("000063", "中兴通讯"), new StockInfo("600585", "海螺水泥"),
-        new StockInfo("601766", "中国中车"),
-        new StockInfo("600104", "上汽集团"), new StockInfo("601633", "长城汽车"),
-        new StockInfo("000625", "长安汽车"), new StockInfo("002920", "德赛西威"),
-        new StockInfo("600900", "长江电力"), new StockInfo("601985", "中国核电"),
-        new StockInfo("600028", "中国石化"), new StockInfo("601857", "中国石油"),
-        new StockInfo("600938", "中国海油"),
-        new StockInfo("600048", "保利发展"), new StockInfo("001979", "招商蛇口"),
-        new StockInfo("601668", "中国建筑"), new StockInfo("601390", "中国中铁"),
-        new StockInfo("300059", "东方财富"), new StockInfo("688111", "金山办公"),
-        new StockInfo("300033", "同花顺"), new StockInfo("002555", "三七互娱"),
-        new StockInfo("600171", "上海贝岭"), new StockInfo("300502", "新易盛"),
-        new StockInfo("002463", "沪电股份"), new StockInfo("601689", "拓普集团")
-    );
 }

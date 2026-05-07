@@ -38,7 +38,7 @@ public class DecisionBoardService {
         DecisionBoard board = new DecisionBoard();
         board.setSuggestion(analysis.getSuggestion());
         board.setTags(buildTags(ti, quote, analysis));
-        board.setConfidenceScore(computeConfidence(analysis.getSignals()));
+        board.setConfidenceScore(computeConfidence(analysis.getSignals(), ti));
         board.setSummary(buildSummary(ti, quote, analysis));
         board.setDimensions(computeDimensions(ti, quote));
         board.setDimensionDetails(buildDimensionDetails(ti, quote));
@@ -49,7 +49,7 @@ public class DecisionBoardService {
 
     // ===== Confidence Score =====
 
-    private int computeConfidence(List<StockAnalysis.Signal> signals) {
+    private int computeConfidence(List<StockAnalysis.Signal> signals, TechnicalIndicators ti) {
         int score = 50;
         for (StockAnalysis.Signal s : signals) {
             if ("BUY".equals(s.getType())) {
@@ -58,6 +58,10 @@ public class DecisionBoardService {
                 score -= s.getStrength() >= 4 ? 5 : 3;
             }
         }
+        // Risk adjustments
+        if (ti.isRsiBearishDivergence()) score -= 10;
+        if (ti.getRecentRunUp20() != null && ti.getRecentRunUp20() > 20) score -= 5;
+        if (ti.getRsi6() != null && ti.getRsi6() >= 75) score -= 5;
         return Math.max(0, Math.min(100, score));
     }
 
@@ -100,6 +104,7 @@ public class DecisionBoardService {
             if (ti.getRsi6() < 25) tags.add(new Tag("RSI超卖", "bullish"));
             else if (ti.getRsi6() < 30) tags.add(new Tag("RSI低位", "bullish"));
             else if (ti.getRsi6() > 75) tags.add(new Tag("RSI超买", "bearish"));
+            else if (ti.getRsi6() > 70) tags.add(new Tag("RSI偏高风险", "bearish"));
         }
 
         // CCI
@@ -120,6 +125,13 @@ public class DecisionBoardService {
             if (ti.getKdj().getK() > ti.getKdj().getD()) tags.add(new Tag("KDJ金叉", "bullish"));
             if (ti.getKdj().getJ() < 0) tags.add(new Tag("KDJ超卖", "bullish"));
             else if (ti.getKdj().getJ() > 100) tags.add(new Tag("KDJ超买", "bearish"));
+        }
+
+        // RSI bearish divergence
+        if (ti.isRsiBearishDivergence()) tags.add(new Tag("RSI顶背离", "bearish"));
+        // Recent run-up warning
+        if (ti.getRecentRunUp20() != null && ti.getRecentRunUp20() > 15) {
+            tags.add(new Tag("短期涨幅偏大", "bearish"));
         }
 
         // Volume
@@ -191,6 +203,7 @@ public class DecisionBoardService {
         if (ti.isMacdDeathCross()) momentum -= 10;
         if (ti.getRsi6() != null) {
             if (ti.getRsi6() < 30) momentum += 15;
+            else if (ti.getRsi6() > 75) momentum -= 15;
             else if (ti.getRsi6() > 70) momentum -= 10;
             else if (ti.getRsi6() > 50) momentum += 5;
         }
@@ -199,8 +212,12 @@ public class DecisionBoardService {
             else if (ti.getCci20() > 100) momentum -= 5;
             else if (ti.getCci20() > 0) momentum += 5;
         }
-        if (ti.getKdj() != null && ti.getKdj().getK() > ti.getKdj().getD()) momentum += 5;
+        if (ti.getKdj() != null) {
+            if (ti.getKdj().getK() > ti.getKdj().getD()) momentum += 5;
+            if (ti.getKdj().getJ() > 100) momentum -= 8; // KDJ超买惩罚
+        }
         if (ti.getWr10() != null && ti.getWr10() > 80) momentum += 5;
+        if (ti.isRsiBearishDivergence()) momentum -= 12; // RSI顶背离惩罚
         dims.put("动能", clamp(momentum));
 
         int volume = 50;
@@ -229,6 +246,13 @@ public class DecisionBoardService {
                 else if (distToUpper > 3) space += 5;
             }
             if (price <= bbLower * 1.02) space += 10;
+        }
+        // Recent run-up penalty: stock that has run too far has limited upside space
+        if (ti.getRecentRunUp20() != null) {
+            double runUp = ti.getRecentRunUp20();
+            if (runUp > 30) space -= 20;
+            else if (runUp > 20) space -= 12;
+            else if (runUp > 15) space -= 6;
         }
         dims.put("空间", clamp(space));
 

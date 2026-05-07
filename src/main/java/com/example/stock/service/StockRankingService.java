@@ -39,7 +39,7 @@ public class StockRankingService {
         }
 
         try {
-            List<TrendRankingItem> results = scoreInParallel(CANDIDATE_STOCKS);
+            List<TrendRankingItem> results = scoreInParallel(StockPool.CANDIDATES);
             if (!results.isEmpty()) {
                 // Return top results
                 List<TrendRankingItem> top = results.size() > limit ? results.subList(0, limit) : results;
@@ -56,7 +56,7 @@ public class StockRankingService {
         }
     }
 
-    private List<TrendRankingItem> scoreInParallel(List<StockInfo> candidates) {
+    private List<TrendRankingItem> scoreInParallel(List<StockPool.StockInfo> candidates) {
         List<CompletableFuture<TrendRankingItem>> futures = candidates.stream()
                 .map(c -> CompletableFuture.supplyAsync(() -> scoreStock(c), executor))
                 .collect(Collectors.toList());
@@ -72,7 +72,7 @@ public class StockRankingService {
                 .collect(Collectors.toList());
     }
 
-    private TrendRankingItem scoreStock(StockInfo info) {
+    private TrendRankingItem scoreStock(StockPool.StockInfo info) {
         try {
             String fullCode = resolveCode(info.code);
 
@@ -145,7 +145,7 @@ public class StockRankingService {
         }
 
         try {
-            List<TrendRankingItem> results = scoreBuyInParallel(CANDIDATE_STOCKS);
+            List<TrendRankingItem> results = scoreBuyInParallel(StockPool.CANDIDATES);
             if (!results.isEmpty()) {
                 List<TrendRankingItem> top = results.size() > limit ? results.subList(0, limit) : results;
                 cachedBuyRanking = top;
@@ -161,7 +161,7 @@ public class StockRankingService {
         }
     }
 
-    private List<TrendRankingItem> scoreBuyInParallel(List<StockInfo> candidates) {
+    private List<TrendRankingItem> scoreBuyInParallel(List<StockPool.StockInfo> candidates) {
         List<CompletableFuture<TrendRankingItem>> futures = candidates.stream()
                 .map(c -> CompletableFuture.supplyAsync(() -> scoreStockShortTerm(c), executor))
                 .collect(Collectors.toList());
@@ -177,7 +177,7 @@ public class StockRankingService {
                 .collect(Collectors.toList());
     }
 
-    private TrendRankingItem scoreStockShortTerm(StockInfo info) {
+    private TrendRankingItem scoreStockShortTerm(StockPool.StockInfo info) {
         try {
             String fullCode = resolveCode(info.code);
 
@@ -304,7 +304,7 @@ public class StockRankingService {
             return cachedDayTradeRanking;
         }
         try {
-            List<TrendRankingItem> results = scoreDayTradeInParallel(CANDIDATE_STOCKS);
+            List<TrendRankingItem> results = scoreDayTradeInParallel(StockPool.CANDIDATES);
             if (!results.isEmpty()) {
                 List<TrendRankingItem> top = results.size() > limit ? results.subList(0, limit) : results;
                 cachedDayTradeRanking = top;
@@ -320,7 +320,7 @@ public class StockRankingService {
         }
     }
 
-    private List<TrendRankingItem> scoreDayTradeInParallel(List<StockInfo> candidates) {
+    private List<TrendRankingItem> scoreDayTradeInParallel(List<StockPool.StockInfo> candidates) {
         List<CompletableFuture<TrendRankingItem>> futures = candidates.stream()
                 .map(c -> CompletableFuture.supplyAsync(() -> scoreStockDayTrade(c), executor))
                 .collect(Collectors.toList());
@@ -336,7 +336,7 @@ public class StockRankingService {
                 .collect(Collectors.toList());
     }
 
-    private TrendRankingItem scoreStockDayTrade(StockInfo info) {
+    private TrendRankingItem scoreStockDayTrade(StockPool.StockInfo info) {
         try {
             String fullCode = resolveCode(info.code);
 
@@ -464,61 +464,4 @@ public class StockRankingService {
         return "sz" + rawCode;
     }
 
-    private static class StockInfo {
-        final String code;
-        final String name;
-        StockInfo(String code, String name) { this.code = code; this.name = name; }
-    }
-
-    // Curated pool of actively traded A-share stocks across sectors
-    private static final List<StockInfo> CANDIDATE_STOCKS = List.of(
-        // 白酒
-        new StockInfo("600519", "贵州茅台"), new StockInfo("000858", "五粮液"),
-        new StockInfo("000568", "泸州老窖"), new StockInfo("600809", "山西汾酒"),
-        // 金融
-        new StockInfo("600036", "招商银行"), new StockInfo("601318", "中国平安"),
-        new StockInfo("600030", "中信证券"), new StockInfo("601166", "兴业银行"),
-        new StockInfo("600919", "江苏银行"), new StockInfo("601398", "工商银行"),
-        new StockInfo("601899", "紫金矿业"),
-        // 新能源
-        new StockInfo("300750", "宁德时代"), new StockInfo("002594", "比亚迪"),
-        new StockInfo("002709", "天赐材料"), new StockInfo("300274", "阳光电源"),
-        new StockInfo("601012", "隆基绿能"), new StockInfo("600438", "通威股份"),
-        new StockInfo("300763", "锦浪科技"),
-        // 科技
-        new StockInfo("300308", "中际旭创"), new StockInfo("002371", "北方华创"),
-        new StockInfo("300782", "卓胜微"), new StockInfo("688981", "中芯国际"),
-        new StockInfo("002415", "海康威视"), new StockInfo("300124", "汇川技术"),
-        new StockInfo("002230", "科大讯飞"), new StockInfo("000977", "浪潮信息"),
-        // 医药
-        new StockInfo("600276", "恒瑞医药"), new StockInfo("300760", "迈瑞医疗"),
-        new StockInfo("000661", "长春高新"), new StockInfo("603259", "药明康德"),
-        new StockInfo("300122", "智飞生物"),
-        // 消费
-        new StockInfo("600887", "伊利股份"), new StockInfo("002714", "牧原股份"),
-        new StockInfo("000333", "美的集团"), new StockInfo("000651", "格力电器"),
-        new StockInfo("002352", "顺丰控股"), new StockInfo("601888", "中国中免"),
-        new StockInfo("603288", "海天味业"),
-        // 制造
-        new StockInfo("601138", "工业富联"), new StockInfo("002384", "东山精密"),
-        new StockInfo("300476", "胜宏科技"), new StockInfo("002475", "立讯精密"),
-        new StockInfo("000063", "中兴通讯"), new StockInfo("600585", "海螺水泥"),
-        new StockInfo("601766", "中国中车"),
-        // 汽车
-        new StockInfo("600104", "上汽集团"), new StockInfo("601633", "长城汽车"),
-        new StockInfo("000625", "长安汽车"), new StockInfo("002920", "德赛西威"),
-        // 能源
-        new StockInfo("600900", "长江电力"), new StockInfo("601985", "中国核电"),
-        new StockInfo("600028", "中国石化"), new StockInfo("601857", "中国石油"),
-        new StockInfo("600938", "中国海油"),
-        // 地产基建
-        new StockInfo("600048", "保利发展"), new StockInfo("001979", "招商蛇口"),
-        new StockInfo("601668", "中国建筑"), new StockInfo("601390", "中国中铁"),
-        // 互联网
-        new StockInfo("300059", "东方财富"), new StockInfo("688111", "金山办公"),
-        new StockInfo("300033", "同花顺"), new StockInfo("002555", "三七互娱"),
-        // 近期热门
-        new StockInfo("600171", "上海贝岭"), new StockInfo("300502", "新易盛"),
-        new StockInfo("002463", "沪电股份"), new StockInfo("601689", "拓普集团")
-    );
 }

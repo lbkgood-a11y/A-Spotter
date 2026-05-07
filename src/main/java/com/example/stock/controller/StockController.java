@@ -3,6 +3,7 @@ package com.example.stock.controller;
 import com.example.stock.model.DailyRecommendation;
 import com.example.stock.model.DecisionBoard;
 import com.example.stock.model.KLinePoint;
+import com.example.stock.model.MarketOverview;
 import com.example.stock.model.RealTimeQuote;
 import com.example.stock.model.ReviewLogEntry;
 import com.example.stock.model.StockAnalysis;
@@ -10,6 +11,7 @@ import com.example.stock.model.TechnicalIndicators;
 import com.example.stock.service.DailyRecommendationService;
 import com.example.stock.service.DecisionBoardService;
 import com.example.stock.service.HistoryFetcherService;
+import com.example.stock.service.MarketService;
 import com.example.stock.service.QuoteFetcherService;
 import com.example.stock.service.ReviewLogService;
 import com.example.stock.service.StockAnalysisService;
@@ -53,6 +55,9 @@ public class StockController {
 
     @Autowired
     private DecisionBoardService decisionBoardService;
+
+    @Autowired
+    private MarketService marketService;
 
     @GetMapping("/quote")
     public RealTimeQuote getQuote(@RequestParam String code) {
@@ -103,6 +108,11 @@ public class StockController {
     public List<com.example.stock.model.TrendRankingItem> getDayTradeRanking(
             @RequestParam(defaultValue = "20") int limit) {
         return stockRankingService.getDayTradeRanking(limit);
+    }
+
+    @GetMapping("/market/overview")
+    public MarketOverview getMarketOverview() {
+        return marketService.getMarketOverview();
     }
 
     @GetMapping("/recommendation")

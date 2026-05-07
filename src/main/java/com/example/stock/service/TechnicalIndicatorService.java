@@ -124,6 +124,35 @@ public class TechnicalIndicatorService {
             ti.setObvTrend(obvSecond > obvFirst ? "rising" : "falling");
         }
 
+        // === Bearish divergence & risk ===
+        // Recent run-up: max % gain from trough to peak in last 20 days
+        if (size >= 20) {
+            double min20 = Double.MAX_VALUE, max20 = Double.MIN_VALUE;
+            for (int i = size - 20; i < size; i++) {
+                if (close[i] < min20) min20 = close[i];
+                if (close[i] > max20) max20 = close[i];
+            }
+            ti.setRecentRunUp20((max20 / min20 - 1) * 100);
+        }
+
+        // RSI bearish divergence: price made higher high but RSI made lower high
+        if (size >= 20 && ti.getRsi6() != null) {
+            int lookback = Math.min(14, size - 7);
+            int startIdx = size - lookback;
+            int highestIdx = size - 1;
+            for (int i = startIdx; i < size; i++) {
+                if (close[i] > close[highestIdx]) {
+                    highestIdx = i;
+                }
+            }
+            if (highestIdx < size - 1 && highestIdx >= 6) {
+                double rsiAtHigh = rsiAtIndex(close, 6, highestIdx);
+                if (rsiAtHigh > ti.getRsi6() + 5) {
+                    ti.setRsiBearishDivergence(true);
+                }
+            }
+        }
+
         return ti;
     }
 
@@ -139,6 +168,22 @@ public class TechnicalIndicatorService {
             sum += values[i];
         }
         return sum / period;
+    }
+
+    // RSI at a specific index
+    private double rsiAtIndex(double[] close, int period, int endIdx) {
+        if (endIdx < period) return 50;
+        int startIdx = endIdx - period;
+        double gain = 0, loss = 0;
+        for (int i = startIdx + 1; i <= endIdx; i++) {
+            double diff = close[i] - close[i - 1];
+            if (diff > 0) gain += diff;
+            else loss -= diff;
+        }
+        double avgGain = gain / period;
+        double avgLoss = loss / period;
+        if (avgLoss == 0) return 100;
+        return 100 - 100 / (1 + avgGain / avgLoss);
     }
 
     // RSI: RSI = 100 - 100 / (1 + avgGain / avgLoss)

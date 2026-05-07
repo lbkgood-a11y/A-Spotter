@@ -93,6 +93,12 @@ public class TechnicalIndicators {
     @JsonProperty("price_above_ma60")
     private boolean priceAboveMa60;
 
+    // === Risk/Divergence fields ===
+    @JsonProperty("rsi_bearish_divergence")
+    private boolean rsiBearishDivergence;
+    @JsonProperty("recent_run_up_20")
+    private Double recentRunUp20; // % gain in last 20 days
+
     // === Existing getters/setters ===
     public Double getMa5() { return ma5; }
     public void setMa5(Double ma5) { this.ma5 = ma5; }
@@ -156,6 +162,11 @@ public class TechnicalIndicators {
     public void setObvTrend(String obvTrend) { this.obvTrend = obvTrend; }
     public boolean isPriceAboveMa60() { return priceAboveMa60; }
     public void setPriceAboveMa60(boolean priceAboveMa60) { this.priceAboveMa60 = priceAboveMa60; }
+
+    public boolean isRsiBearishDivergence() { return rsiBearishDivergence; }
+    public void setRsiBearishDivergence(boolean rsiBearishDivergence) { this.rsiBearishDivergence = rsiBearishDivergence; }
+    public Double getRecentRunUp20() { return recentRunUp20; }
+    public void setRecentRunUp20(Double recentRunUp20) { this.recentRunUp20 = recentRunUp20; }
 
     // === Inner classes ===
     public static class MacdResult {
