@@ -18,6 +18,10 @@ public class DecisionBoard {
     private Map<String, Integer> dimensions;
     @JsonProperty("dimension_details")
     private Map<String, String> dimensionDetails;
+    @JsonProperty("support_levels")
+    private List<KeyLevel> supportLevels;
+    @JsonProperty("resistance_levels")
+    private List<KeyLevel> resistanceLevels;
     @JsonProperty("trade_script")
     private TradeScript tradeScript;
     @JsonProperty("history")
@@ -35,6 +39,10 @@ public class DecisionBoard {
     public void setDimensions(Map<String, Integer> dimensions) { this.dimensions = dimensions; }
     public Map<String, String> getDimensionDetails() { return dimensionDetails; }
     public void setDimensionDetails(Map<String, String> dimensionDetails) { this.dimensionDetails = dimensionDetails; }
+    public List<KeyLevel> getSupportLevels() { return supportLevels; }
+    public void setSupportLevels(List<KeyLevel> supportLevels) { this.supportLevels = supportLevels; }
+    public List<KeyLevel> getResistanceLevels() { return resistanceLevels; }
+    public void setResistanceLevels(List<KeyLevel> resistanceLevels) { this.resistanceLevels = resistanceLevels; }
     public TradeScript getTradeScript() { return tradeScript; }
     public void setTradeScript(TradeScript tradeScript) { this.tradeScript = tradeScript; }
     public HistoricalPerformance getHistory() { return history; }

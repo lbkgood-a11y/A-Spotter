@@ -26,6 +26,9 @@ public class DecisionBoardService {
     @Autowired
     private ReviewLogService reviewLogService;
 
+    @Autowired
+    private MarketService marketService;
+
     public DecisionBoard compute(String code) {
         RealTimeQuote quote = quoteFetcher.fetchQuote(code);
         List<KLinePoint> fullHistory = historyFetcher.fetchKLines(code, 120);
@@ -35,34 +38,99 @@ public class DecisionBoardService {
         TechnicalIndicators ti = indicatorService.compute(recent60);
         StockAnalysis analysis = analysisService.analyze(code);
 
+        int marketTemp = 50;
+        try {
+            marketTemp = marketService.getMarketOverview().getMarketTemperature();
+        } catch (Exception e) { /* use default */ }
+
         DecisionBoard board = new DecisionBoard();
-        board.setSuggestion(analysis.getSuggestion());
+        int confidence = computeConfidence(analysis.getSignals(), ti, marketTemp);
+        board.setSuggestion(deriveSuggestion(confidence));
+        board.setConfidenceScore(confidence);
         board.setTags(buildTags(ti, quote, analysis));
-        board.setConfidenceScore(computeConfidence(analysis.getSignals(), ti));
-        board.setSummary(buildSummary(ti, quote, analysis));
+        board.setSummary(buildSummary(ti, quote, analysis, confidence, marketTemp));
         board.setDimensions(computeDimensions(ti, quote));
         board.setDimensionDetails(buildDimensionDetails(ti, quote));
-        board.setTradeScript(buildTradeScript(ti, quote, fullHistory));
+        TradeScript ts = buildTradeScript(ti, quote, fullHistory, confidence, marketTemp);
+        board.setTradeScript(ts);
+        // Extract support/resistance as top-level fields
+        if (ts.getKeyLevels() != null) {
+            board.setSupportLevels(ts.getKeyLevels().stream()
+                    .filter(l -> "support".equals(l.getType()))
+                    .sorted((a, b) -> Double.compare(b.getPrice(), a.getPrice()))
+                    .collect(Collectors.toList()));
+            board.setResistanceLevels(ts.getKeyLevels().stream()
+                    .filter(l -> "resistance".equals(l.getType()))
+                    .sorted((a, b) -> Double.compare(a.getPrice(), b.getPrice()))
+                    .collect(Collectors.toList()));
+        }
         board.setHistory(computeHistoricalPerformance(code, ti));
         return board;
     }
 
     // ===== Confidence Score =====
 
-    private int computeConfidence(List<StockAnalysis.Signal> signals, TechnicalIndicators ti) {
-        int score = 50;
+    private int computeConfidence(List<StockAnalysis.Signal> signals, TechnicalIndicators ti, int marketTemp) {
+        // Step 1: Net signal contribution (raw strength scores, capped)
+        int buyScore = 0, sellScore = 0;
         for (StockAnalysis.Signal s : signals) {
-            if ("BUY".equals(s.getType())) {
-                score += s.getStrength() >= 4 ? 5 : 3;
-            } else if ("SELL".equals(s.getType())) {
-                score -= s.getStrength() >= 4 ? 5 : 3;
-            }
+            if ("BUY".equals(s.getType())) buyScore += s.getStrength();
+            else if ("SELL".equals(s.getType())) sellScore += s.getStrength();
         }
-        // Risk adjustments
-        if (ti.isRsiBearishDivergence()) score -= 10;
-        if (ti.getRecentRunUp20() != null && ti.getRecentRunUp20() > 20) score -= 5;
-        if (ti.getRsi6() != null && ti.getRsi6() >= 75) score -= 5;
-        return Math.max(0, Math.min(100, score));
+        int netSignal = Math.max(-40, Math.min(40, buyScore - sellScore));
+        int score = 50 + netSignal;
+
+        // Step 2: Risk penalties
+        int penalty = 0;
+
+        if (ti.isRsiBearishDivergence()) penalty += 15;
+
+        if (ti.getRecentRunUp20() != null) {
+            double r = ti.getRecentRunUp20();
+            if (r > 30) penalty += 15;
+            else if (r > 20) penalty += 10;
+            else if (r > 15) penalty += 5;
+        }
+
+        if (ti.getRsi6() != null) {
+            double r = ti.getRsi6();
+            if (r >= 80) penalty += 15;
+            else if (r >= 75) penalty += 10;
+            else if (r >= 70) penalty += 5;
+        }
+
+        if (ti.getKdj() != null && ti.getKdj().getJ() > 100) penalty += 8;
+        if (ti.getCci20() != null && ti.getCci20() > 150) penalty += 8;
+
+        if (ti.getCci20() != null && ti.getCci20() < -100
+                && ti.getWr10() != null && ti.getWr10() < 20) {
+            penalty += 10;
+        }
+
+        if ("down".equals(ti.getSuperTrend())
+                && ti.getMa5() != null && ti.getMa20() != null
+                && ti.getMa5() < ti.getMa20()) {
+            penalty += 8;
+        }
+
+        // Step 3: Market temperature adjustment
+        int marketAdj;
+        if (marketTemp <= 20) marketAdj = -8;
+        else if (marketTemp <= 40) marketAdj = -4;
+        else if (marketTemp <= 55) marketAdj = 0;
+        else if (marketTemp <= 70) marketAdj = 3;
+        else if (marketTemp <= 89) marketAdj = 6;
+        else marketAdj = -5;
+
+        return Math.max(0, Math.min(100, score - penalty + marketAdj));
+    }
+
+    private String deriveSuggestion(int confidence) {
+        if (confidence >= 75) return "推荐买入";
+        if (confidence >= 60) return "可考虑买入";
+        if (confidence >= 40) return "建议观望";
+        if (confidence >= 25) return "可考虑卖出";
+        return "建议卖出";
     }
 
     // ===== Signal Tags =====
@@ -150,13 +218,14 @@ public class DecisionBoardService {
 
     // ===== Summary =====
 
-    private String buildSummary(TechnicalIndicators ti, RealTimeQuote quote, StockAnalysis analysis) {
-        int buy = analysis.getBuySignalCount();
+    private String buildSummary(TechnicalIndicators ti, RealTimeQuote quote, StockAnalysis analysis,
+                                 int confidence, int marketTemp) {
         StringBuilder sb = new StringBuilder();
 
-        if (buy >= 6) sb.append("多指标共振看多，确定性较高");
-        else if (buy >= 4) sb.append("多数指标看多，具备参与价值");
-        else if (buy >= 2) sb.append("部分指标看多，需进一步确认");
+        if (confidence >= 70) sb.append("多指标共振看多，确定性较高");
+        else if (confidence >= 55) sb.append("多数指标看多，具备参与价值");
+        else if (confidence >= 40) sb.append("部分指标看多，需进一步确认");
+        else if (confidence >= 25) sb.append("谨慎观望，风险信号较多");
         else sb.append("指标偏谨慎，建议观望等待");
 
         // Trend context
@@ -174,6 +243,38 @@ public class DecisionBoardService {
             if (vr > 1.8) sb.append("，成交量显著放大");
             else if (vr > 1.3) sb.append("，量能配合良好");
             else if (vr < 0.5) sb.append("，缩量整理需等待变盘");
+        }
+
+        // Market temperature addendum
+        if (marketTemp <= 20) sb.append("。大盘处于冰点，系统性风险较高");
+        else if (marketTemp <= 40) sb.append("。大盘偏冷，注意控制仓位");
+        else if (marketTemp >= 90) sb.append("。大盘过热，注意回调风险");
+        else if (marketTemp >= 70) sb.append("。大盘环境较好");
+
+        // Nearest support/resistance from indicators
+        double price = quote.getCurrentPrice();
+        double nearestSup = 0, nearestRes = 0;
+        double[] supportCandidates = {ti.getMa5() != null ? ti.getMa5() : 0,
+                ti.getMa10() != null ? ti.getMa10() : 0,
+                ti.getMa20() != null ? ti.getMa20() : 0,
+                ti.getMa60() != null ? ti.getMa60() : 0,
+                ti.getBollinger() != null ? ti.getBollinger().getLower() : 0,
+                ti.getBollinger() != null ? ti.getBollinger().getMiddle() : 0};
+        for (double s : supportCandidates) {
+            if (s > 0 && s < price && s > nearestSup) nearestSup = s;
+        }
+        double[] resCandidates = {ti.getBollinger() != null ? ti.getBollinger().getUpper() : 0,
+                ti.getMa60() != null && ti.getMa60() > price ? ti.getMa60() : 0,
+                ti.getMa20() != null && ti.getMa20() > price ? ti.getMa20() : 0};
+        for (double r : resCandidates) {
+            if (r > 0 && r > price && (nearestRes == 0 || r < nearestRes)) nearestRes = r;
+        }
+        if (nearestSup > 0 && nearestRes > 0) {
+            sb.append(" 支撑¥").append(fmt(nearestSup)).append(" 压力¥").append(fmt(nearestRes));
+        } else if (nearestSup > 0) {
+            sb.append(" 支撑¥").append(fmt(nearestSup));
+        } else if (nearestRes > 0) {
+            sb.append(" 压力¥").append(fmt(nearestRes));
         }
 
         return sb.toString();
@@ -217,7 +318,7 @@ public class DecisionBoardService {
             if (ti.getKdj().getJ() > 100) momentum -= 8; // KDJ超买惩罚
         }
         if (ti.getWr10() != null && ti.getWr10() > 80) momentum += 5;
-        if (ti.isRsiBearishDivergence()) momentum -= 12; // RSI顶背离惩罚
+        // RSI顶背离惩罚已集中于confidence计算，此处不再重复扣分
         dims.put("动能", clamp(momentum));
 
         int volume = 50;
@@ -250,9 +351,10 @@ public class DecisionBoardService {
         // Recent run-up penalty: stock that has run too far has limited upside space
         if (ti.getRecentRunUp20() != null) {
             double runUp = ti.getRecentRunUp20();
-            if (runUp > 30) space -= 20;
-            else if (runUp > 20) space -= 12;
-            else if (runUp > 15) space -= 6;
+            // 轻度保留（重惩罚已集中至confidence）
+            if (runUp > 30) space -= 8;
+            else if (runUp > 20) space -= 4;
+            else if (runUp > 15) space -= 2;
         }
         dims.put("空间", clamp(space));
 
@@ -278,6 +380,7 @@ public class DecisionBoardService {
         if (ti.getRsi6() != null) momItems.add("RSI(6)=" + fmt1(ti.getRsi6()));
         if (ti.getCci20() != null) momItems.add("CCI(20)=" + fmt1(ti.getCci20()));
         if (ti.getKdj() != null) momItems.add("KDJ(K=" + fmt1(ti.getKdj().getK()) + ")");
+        if (ti.getAtr14() != null) momItems.add("ATR(14)=" + fmt2(ti.getAtr14()));
         details.put("动能", String.join(" | ", momItems));
 
         List<String> volItems = new ArrayList<>();
@@ -306,75 +409,135 @@ public class DecisionBoardService {
 
     // ===== Trade Script =====
 
-    private TradeScript buildTradeScript(TechnicalIndicators ti, RealTimeQuote quote, List<KLinePoint> fullHistory) {
+    private TradeScript buildTradeScript(TechnicalIndicators ti, RealTimeQuote quote,
+                                          List<KLinePoint> fullHistory, int confidence, int marketTemp) {
         TradeScript ts = new TradeScript();
         double price = quote.getCurrentPrice();
+        double atr = ti.getAtr14() != null ? ti.getAtr14() : price * 0.025;
 
         ts.setEntryType(determineEntryType(ti, quote));
 
+        // === Entry range (confidence-adaptive spread) ===
+        double entrySpreadFactor;
+        if (confidence >= 75) entrySpreadFactor = 0.005;
+        else if (confidence >= 60) entrySpreadFactor = 0.01;
+        else if (confidence >= 40) entrySpreadFactor = 0.015;
+        else entrySpreadFactor = 0.02;
+
         double entryLow, entryHigh;
         if (ti.getMa20() != null && price > ti.getMa20()) {
-            entryLow = ti.getMa20();
-            entryHigh = price * 1.01;
+            entryLow = Math.max(ti.getMa20(), price * (1 - entrySpreadFactor * 2));
+            entryHigh = price;
         } else if (ti.getMa10() != null && price > ti.getMa10()) {
-            entryLow = ti.getMa10();
-            entryHigh = price * 1.01;
+            entryLow = Math.max(ti.getMa10(), price * (1 - entrySpreadFactor * 2));
+            entryHigh = price;
         } else if (ti.getMa5() != null) {
-            entryLow = ti.getMa5() * 0.98;
+            entryLow = ti.getMa5() * (1 - entrySpreadFactor);
             entryHigh = ti.getMa5();
         } else if (ti.getBollinger() != null) {
             entryLow = ti.getBollinger().getLower();
             entryHigh = price;
         } else {
-            entryLow = price * 0.97;
+            entryLow = price * (1 - entrySpreadFactor);
             entryHigh = price;
+        }
+        // Ensure minimum spread of 0.5 ATR
+        double minSpread = atr * 0.5;
+        if (entryHigh - entryLow < minSpread) {
+            entryLow = Math.max(entryLow, entryHigh - minSpread);
+            entryHigh = Math.min(entryHigh, entryLow + minSpread);
         }
         ts.setEntryRangeLow(entryLow);
         ts.setEntryRangeHigh(entryHigh);
 
-        ts.setPositionAggressive("现价建仓50%，回踩¥" + fmt(entryLow) + "加仓30%，突破¥" + fmt(entryHigh) + "确认加仓20%");
-        ts.setPositionConservative("现价建仓30%，回踩¥" + fmt(entryLow) + "加仓30%，等待MACD/均线多头确认后加仓40%");
+        // === Position sizing (dynamic, temperature-adjusted) ===
+        double tempFactor;
+        if (marketTemp <= 20) tempFactor = 0.5;
+        else if (marketTemp <= 40) tempFactor = 0.8;
+        else if (marketTemp >= 90) tempFactor = 0.6;
+        else tempFactor = 1.0;
 
-        // Stop loss - cascading, each option validated to be below current price
+        int aggrMain, aggrPullback, aggrBreakout, consMain, consPullback;
+        if (confidence >= 80) {
+            aggrMain = 60; aggrPullback = 25; aggrBreakout = 15;
+            consMain = 40; consPullback = 30;
+        } else if (confidence >= 65) {
+            aggrMain = 50; aggrPullback = 30; aggrBreakout = 20;
+            consMain = 30; consPullback = 30;
+        } else if (confidence >= 50) {
+            aggrMain = 40; aggrPullback = 30; aggrBreakout = 30;
+            consMain = 25; consPullback = 25;
+        } else if (confidence >= 35) {
+            aggrMain = 30; aggrPullback = 30; aggrBreakout = 40;
+            consMain = 20; consPullback = 20;
+        } else {
+            aggrMain = 20; aggrPullback = 30; aggrBreakout = 50;
+            consMain = 15; consPullback = 20;
+        }
+
+        int fAggrM = (int) Math.round(aggrMain * tempFactor);
+        int fConsM = (int) Math.round(consMain * tempFactor);
+        int aggrPullbackAdj = (int) (aggrPullback * tempFactor);
+        int consPullbackAdj = (int) (consPullback * tempFactor);
+        ts.setPositionAggressive("现价建仓" + fAggrM + "%，回踩¥" + fmt(entryLow)
+                + "加仓" + aggrPullbackAdj + "%，突破¥" + fmt(entryHigh) + "确认加仓" + aggrBreakout + "%");
+        ts.setPositionConservative("现价建仓" + fConsM + "%，回踩¥" + fmt(entryLow)
+                + "加仓" + consPullbackAdj + "%，等待MACD/均线多头确认后加仓"
+                + Math.max(0, 100 - fConsM - consPullbackAdj) + "%");
+
+        // === Stop loss (ATR-based, confidence-adaptive) ===
+        double atrMult;
+        if (confidence >= 70) atrMult = 2.0;
+        else if (confidence >= 50) atrMult = 2.5;
+        else if (confidence >= 30) atrMult = 3.0;
+        else atrMult = 3.5;
+
         double sl = 0;
         String slReason = "";
+        double maxSl = price - atr * 1.5; // hard floor: at least 1.5 ATR below
+
         if ("up".equals(ti.getSuperTrend()) && ti.getSuperTrendValue() != null
                 && ti.getSuperTrendValue() > 0 && ti.getSuperTrendValue() < price * 0.99) {
-            sl = ti.getSuperTrendValue();
-            slReason = "SuperTrend跟踪止损";
+            sl = Math.max(ti.getSuperTrendValue(), price - atr * atrMult);
+            slReason = "SuperTrend(ATR" + fmt1(atrMult) + "倍)";
         }
-        if (sl <= 0 && ti.getMa20() != null && ti.getMa20() * 0.98 < price * 0.99) {
-            sl = ti.getMa20() * 0.98;
-            slReason = "MA20下方2%";
+        if (sl <= 0 && ti.getMa20() != null && price > ti.getMa20()) {
+            sl = Math.max(ti.getMa20(), price - atr * atrMult);
+            slReason = "MA20+ATR" + fmt1(atrMult) + "倍";
         }
-        if (sl <= 0 && ti.getMa10() != null && ti.getMa10() * 0.97 < price * 0.99) {
-            sl = ti.getMa10() * 0.97;
-            slReason = "MA10下方3%";
-        }
-        if (sl <= 0 && ti.getMa5() != null && ti.getMa5() * 0.95 < price * 0.99) {
-            sl = ti.getMa5() * 0.95;
-            slReason = "MA5下方5%";
+        if (sl <= 0 && ti.getMa10() != null && price > ti.getMa10()) {
+            sl = Math.max(ti.getMa10(), price - atr * atrMult);
+            slReason = "MA10+ATR" + fmt1(atrMult) + "倍";
         }
         if (sl <= 0) {
-            sl = price * 0.95;
-            slReason = "固定5%止损";
+            sl = price - atr * atrMult;
+            slReason = "ATR" + fmt1(atrMult) + "倍止损(" + fmt2(atr) + "×" + fmt1(atrMult) + ")";
+        }
+        if (sl > maxSl) {
+            sl = maxSl;
+            slReason += "(保底下限)";
         }
         ts.setStopLoss(sl);
         ts.setStopLossReason(slReason);
         ts.setStopLossPercent(Math.round((sl / price - 1) * 1000.0) / 10.0);
 
-        // Take profit - always above current price
-        double tp1, tp2;
-        String tp1Reason, tp2Reason;
-        if (ti.getBollinger() != null && ti.getBollinger().getUpper() > price) {
-            tp1 = Math.min(price * 1.08, ti.getBollinger().getUpper());
-            tp1Reason = price * 1.08 < ti.getBollinger().getUpper() ? "目标+8%" : "布林上轨压力";
-        } else {
-            tp1 = price * 1.08;
-            tp1Reason = "目标+8%";
+        // === Take profit (R:R based) ===
+        double stopDist = price - sl;
+        double tp1 = price + stopDist * 2;
+        String tp1Reason = "R:R=1:2";
+        double tp2 = price + stopDist * 3;
+        String tp2Reason = "R:R=1:3";
+
+        if (ti.getBollinger() != null && ti.getBollinger().getUpper() > price
+                && ti.getBollinger().getUpper() < tp1 * 0.95) {
+            tp1 = ti.getBollinger().getUpper();
+            tp1Reason = "布林上轨压力";
         }
-        tp2 = price * 1.15;
-        tp2Reason = "目标+15%";
+        if (ti.getBollinger() != null && ti.getBollinger().getUpper() > price
+                && ti.getBollinger().getUpper() < tp2 * 0.95) {
+            tp2 = Math.max(tp2, ti.getBollinger().getUpper() + atr * 0.5);
+            tp2Reason = "突破布林上轨";
+        }
         ts.setTakeProfitFirst(tp1);
         ts.setTakeProfitFirstReason(tp1Reason);
         ts.setTakeProfitSecond(tp2);
@@ -414,24 +577,98 @@ public class DecisionBoardService {
     private List<KeyLevel> buildKeyLevels(TechnicalIndicators ti, List<KLinePoint> history) {
         List<KeyLevel> levels = new ArrayList<>();
 
+        // === Technical indicator levels ===
         if (ti.getMa5() != null) levels.add(new KeyLevel("MA5", ti.getMa5(), "support"));
         if (ti.getMa10() != null) levels.add(new KeyLevel("MA10", ti.getMa10(), "support"));
         if (ti.getMa20() != null) levels.add(new KeyLevel("MA20", ti.getMa20(), "support"));
         if (ti.getMa60() != null) levels.add(new KeyLevel("MA60(生命线)", ti.getMa60(), "support"));
-        if (ti.getBollinger() != null)
+        if (ti.getBollinger() != null) {
             levels.add(new KeyLevel("布林下轨", ti.getBollinger().getLower(), "support"));
-
-        if (ti.getBollinger() != null)
+            levels.add(new KeyLevel("布林中轨", ti.getBollinger().getMiddle(), "support"));
             levels.add(new KeyLevel("布林上轨", ti.getBollinger().getUpper(), "resistance"));
-        if (history != null && !history.isEmpty()) {
-            double recentHigh = history.stream().mapToDouble(KLinePoint::getHigh).max().orElse(0);
-            if (recentHigh > 0) levels.add(new KeyLevel("近期高点", recentHigh, "resistance"));
         }
 
-        List<KeyLevel> supports = levels.stream().filter(l -> "support".equals(l.getType()))
+        if (history != null && history.size() >= 10) {
+            double price = history.get(history.size() - 1).getClosePrice();
+            int lookback = Math.min(60, history.size());
+
+            // Swing highs (local tops) as resistance
+            List<Double> swingHighs = new ArrayList<>();
+            for (int i = 3; i < lookback - 3; i++) {
+                KLinePoint p = history.get(history.size() - 1 - i);
+                double h = p.getHigh();
+                // Price must be higher than 2 neighbors on each side
+                if (h > history.get(history.size() - 1 - i - 1).getHigh()
+                        && h > history.get(history.size() - 1 - i + 1).getHigh()
+                        && h > history.get(history.size() - 1 - i - 2).getHigh()
+                        && h > history.get(history.size() - 1 - i + 2).getHigh()
+                        && h > price * 0.95) {
+                    swingHighs.add(h);
+                }
+            }
+            // Take top 3 distinct swing highs above current price
+            swingHighs.sort(Collections.reverseOrder());
+            int count = 0;
+            for (double sh : swingHighs) {
+                if (sh > price && count < 3) {
+                    if (levels.stream().noneMatch(l -> Math.abs(l.getPrice() - sh) / price < 0.005)) {
+                        levels.add(new KeyLevel("压力位", sh, "resistance"));
+                        count++;
+                    }
+                }
+            }
+
+            // Swing lows (local bottoms) as support
+            List<Double> swingLows = new ArrayList<>();
+            for (int i = 3; i < lookback - 3; i++) {
+                KLinePoint p = history.get(history.size() - 1 - i);
+                double l = p.getLow();
+                if (l < history.get(history.size() - 1 - i - 1).getLow()
+                        && l < history.get(history.size() - 1 - i + 1).getLow()
+                        && l < history.get(history.size() - 1 - i - 2).getLow()
+                        && l < history.get(history.size() - 1 - i + 2).getLow()
+                        && l < price * 1.05) {
+                    swingLows.add(l);
+                }
+            }
+            swingLows.sort(Double::compareTo);
+            count = 0;
+            for (double sl : swingLows) {
+                if (sl < price && count < 3) {
+                    if (levels.stream().noneMatch(l -> Math.abs(l.getPrice() - sl) / price < 0.005)) {
+                        levels.add(new KeyLevel("支撑位", sl, "support"));
+                        count++;
+                    }
+                }
+            }
+
+            // Psychological round numbers near current price
+            for (double round : new double[]{100, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000, 10000}) {
+                if (round < price * 0.95 || round > price * 1.05) continue;
+                if (levels.stream().anyMatch(l -> Math.abs(l.getPrice() - round) / price < 0.005)) continue;
+                String label = "整数关口";
+                if (round <= round) { /* all round numbers are psychological */ }
+                levels.add(new KeyLevel(label, round, round <= price ? "support" : "resistance"));
+            }
+        }
+
+        // Recent 20-day high/low (short-term reference)
+        if (history != null && history.size() >= 20) {
+            List<KLinePoint> recent = history.subList(history.size() - 20, history.size());
+            double high20 = recent.stream().mapToDouble(KLinePoint::getHigh).max().orElse(0);
+            double low20 = recent.stream().mapToDouble(KLinePoint::getLow).min().orElse(0);
+            if (levels.stream().noneMatch(l -> Math.abs(l.getPrice() - high20) < 0.5))
+                levels.add(new KeyLevel("20日高点", high20, "resistance"));
+            if (levels.stream().noneMatch(l -> Math.abs(l.getPrice() - low20) < 0.5))
+                levels.add(new KeyLevel("20日低点", low20, "support"));
+        }
+
+        List<KeyLevel> supports = levels.stream()
+                .filter(l -> "support".equals(l.getType()))
                 .sorted((a, b) -> Double.compare(b.getPrice(), a.getPrice()))
                 .collect(Collectors.toList());
-        List<KeyLevel> resistances = levels.stream().filter(l -> "resistance".equals(l.getType()))
+        List<KeyLevel> resistances = levels.stream()
+                .filter(l -> "resistance".equals(l.getType()))
                 .sorted((a, b) -> Double.compare(a.getPrice(), b.getPrice()))
                 .collect(Collectors.toList());
 

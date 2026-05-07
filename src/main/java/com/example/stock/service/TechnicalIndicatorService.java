@@ -98,6 +98,12 @@ public class TechnicalIndicatorService {
             ti.setSuperTrendValue(superTrend[size - 1]);
         }
 
+        // ATR(14)
+        if (size >= 15) {
+            double[] atrArr = atr(high, low, close, 14);
+            ti.setAtr14(Math.round(atrArr[size - 1] * 100.0) / 100.0);
+        }
+
         // Price above MA60
         if (ti.getMa60() != null && close[size - 1] > ti.getMa60()) {
             ti.setPriceAboveMa60(true);

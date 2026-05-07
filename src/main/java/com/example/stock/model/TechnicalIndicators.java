@@ -99,6 +99,10 @@ public class TechnicalIndicators {
     @JsonProperty("recent_run_up_20")
     private Double recentRunUp20; // % gain in last 20 days
 
+    // ATR
+    @JsonProperty("atr_14")
+    private Double atr14;
+
     // === Existing getters/setters ===
     public Double getMa5() { return ma5; }
     public void setMa5(Double ma5) { this.ma5 = ma5; }
@@ -167,6 +171,9 @@ public class TechnicalIndicators {
     public void setRsiBearishDivergence(boolean rsiBearishDivergence) { this.rsiBearishDivergence = rsiBearishDivergence; }
     public Double getRecentRunUp20() { return recentRunUp20; }
     public void setRecentRunUp20(Double recentRunUp20) { this.recentRunUp20 = recentRunUp20; }
+
+    public Double getAtr14() { return atr14; }
+    public void setAtr14(Double atr14) { this.atr14 = atr14; }
 
     // === Inner classes ===
     public static class MacdResult {
